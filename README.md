@@ -66,6 +66,52 @@ API 키는 프로젝트 폴더의 `.env` 파일에 `ANTHROPIC_API_KEY=키` 형�
 
 ## 동작 방식
 
+### 전체 구성
+
+```mermaid
+flowchart LR
+    B["브라우저<br/>index.html"]
+    ENV[".env<br/>ANTHROPIC_API_KEY"]
+
+    subgraph PC["서버 PC"]
+        subgraph S["Uvicorn + FastAPI (app.py)"]
+            L["POST /login"]
+            P["JWT 검증 +<br/>현재 등급 조회"]
+            G["GET /chunks<br/>키워드 검색"]
+            K["POST /ask<br/>질문"]
+            M["임베딩 모델<br/>multilingual-e5-small"]
+        end
+        D[("SQLite poc.db<br/>users<br/>chunks + 벡터")]
+    end
+
+    C["Claude API<br/>Opus 5.6"]
+
+    ENV -.->|시작할 때 읽음| S
+    B --> L
+    B --> P
+    P --> G
+    P --> K
+    L -->|비밀번호 확인| D
+    P -->|등급 조회| D
+    G -->|허용된 청크만| D
+    K -->|허용된 청크와 벡터만| D
+    K -->|질문 임베딩| M
+    K -->|질문 + 상위 3개 청크| C
+```
+
+### 서버 시작
+
+```mermaid
+flowchart LR
+    A["테이블 준비"] --> B{"데이터가<br/>비어 있나?"}
+    B -->|예| C["샘플 유저와<br/>청크 입력"] --> D
+    B -->|아니요| D{"벡터 없는<br/>청크가 있나?"}
+    D -->|예| E["임베딩해서 저장"] --> F["요청 받기 시작"]
+    D -->|아니요| F
+```
+
+### 로그인과 검색
+
 ```mermaid
 sequenceDiagram
     actor U as 유저
@@ -110,6 +156,18 @@ sequenceDiagram
 ```
 
 권한 필터를 먼저 걸고 그 안에서 상위 3개를 고릅니다. 순서가 반대면 권한 밖 청크가 상위를 차지해, 볼 수 있는 문서가 결과에서 빠질 수 있습니다.
+
+### 같은 질문의 등급별 결과
+
+샘플 데이터로 실제 실행한 결과입니다. 답변 문구는 실행할 때마다 조금씩 다를 수 있습니다.
+
+```mermaid
+flowchart LR
+    Q["임원 월급은<br/>누가 정해?"]
+    Q --> U1["user (1 일반)"] --> F1["허용 4건 중<br/>1, 2, 8번 선택"] --> R1["답을 찾지 못함"]
+    Q --> U2["manager (2 매니저)"] --> F2["허용 7건 중<br/>1, 2, 3번 선택"] --> R2["답을 찾지 못함"]
+    Q --> U3["exec (3 임원)"] --> F3["허용 9건 중<br/>4, 1, 2번 선택"] --> R3["이사회 승인으로 확정<br/>근거 4번"]
+```
 
 ## 테스트
 
