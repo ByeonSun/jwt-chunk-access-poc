@@ -12,6 +12,8 @@
   li { margin: .75rem 0; }
   small { color: #555; }
   #message { color: #b00020; }
+  #answer { white-space: pre-wrap; }
+  input[name=question] { width: min(32rem, 80vw); }
 </style>
 </head>
 <body>
@@ -28,6 +30,14 @@
 
 <section id="search-view" hidden>
   <p><span id="who"></span> <button type="button" id="logout">로그아웃</button></p>
+  <h2>질문하기</h2>
+  <form id="ask-form">
+    <label>질문 <input name="question" maxlength="1000" required></label>
+    <button>질문</button>
+  </form>
+  <p id="answer" role="status"></p>
+  <ul id="sources"></ul>
+  <h2>문서 검색</h2>
   <form id="search-form">
     <label>검색어 (비우면 전체) <input name="q" type="search" maxlength="200"></label>
     <button>검색</button>
@@ -49,7 +59,19 @@ function show(newToken, message = "") {
   $("search-view").hidden = !token;
   $("results").replaceChildren();
   $("count").textContent = "";
+  $("sources").replaceChildren();
+  $("answer").textContent = "";
+  $("ask-form").reset();
+  $("ask-form").querySelector("button").disabled = false;
   $("message").textContent = message;
+}
+
+function chunkItem(chunk) {
+  const li = document.createElement("li");
+  const meta = document.createElement("small");
+  meta.textContent = `[${chunk.id}] ${chunk.document} · ${chunk.min_level}등급 (${LEVELS[chunk.min_level]}) 이상`;
+  li.append(chunk.content, document.createElement("br"), meta);
+  return li;
 }
 
 async function search() {
@@ -64,13 +86,7 @@ async function search() {
     if (res.status === 401) return show(null, body.detail);
     if (!res.ok) throw new Error();
     $("count").textContent = `${body.length}건`;
-    $("results").replaceChildren(...body.map(chunk => {
-      const li = document.createElement("li");
-      const meta = document.createElement("small");
-      meta.textContent = `${chunk.document} · ${chunk.min_level}등급 (${LEVELS[chunk.min_level]}) 이상`;
-      li.append(chunk.content, document.createElement("br"), meta);
-      return li;
-    }));
+    $("results").replaceChildren(...body.map(chunkItem));
   } catch {
     if (used === token) $("message").textContent = "조회하지 못했습니다. 잠시 후 다시 시도해 주세요.";
   }
@@ -96,6 +112,40 @@ $("login-form").onsubmit = async event => {
     search();
   } catch {
     $("message").textContent = "로그인하지 못했습니다. 잠시 후 다시 시도해 주세요.";
+  }
+};
+
+$("ask-form").onsubmit = async event => {
+  event.preventDefault();
+  const used = token;
+  const button = event.target.querySelector("button");
+  button.disabled = true;
+  $("message").textContent = "";
+  $("sources").replaceChildren();
+  $("answer").textContent = "답변을 만들고 있습니다…";
+  let error = "답변을 받지 못했습니다. 잠시 후 다시 시도해 주세요.";
+  try {
+    const res = await fetch("/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${used}` },
+      body: JSON.stringify({ question: event.target.question.value }),
+    });
+    const body = await res.json();
+    if (used !== token) return;
+    if (res.status === 401) return show(null, body.detail);
+    if (res.ok) {
+      $("answer").textContent = body.answer;
+      $("sources").replaceChildren(...body.sources.map(chunkItem));
+      error = "";
+    } else if (typeof body.detail === "string") {
+      error = body.detail;
+    }
+  } catch {}
+  if (used !== token) return;
+  button.disabled = false;
+  if (error) {
+    $("answer").textContent = "";
+    $("message").textContent = error;
   }
 };
 

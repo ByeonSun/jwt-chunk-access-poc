@@ -1,8 +1,8 @@
 # 권한 등급별 문서 청크 조회 POC
 
-JWT로 로그인한 유저의 권한 등급에 따라, 같은 검색어라도 조회되는 문서 청크가 달라지는 것을 보여 주는 POC입니다.
+JWT로 로그인한 유저의 권한 등급에 따라, 같은 검색어라도 조회되는 문서 청크가 달라지는 것을 보여 주는 POC입니다. 허용된 청크 중 질문과 비슷한 것을 임베딩으로 골라, Claude가 이를 근거로 질문에 답하는 기능(RAG)도 있습니다.
 
-FastAPI, PyJWT, SQLite와 HTML 한 페이지로 구성했습니다.
+FastAPI, PyJWT, SQLite, 로컬 임베딩 모델(`multilingual-e5-small`), Claude API와 HTML 한 페이지로 구성했습니다.
 
 | 계정 | 등급 | "연봉" 검색 | 전체 조회 |
 |---|---|---|---|
@@ -27,13 +27,26 @@ python -m venv .venv
 - 화면: http://127.0.0.1:8000
 - API 문서: http://127.0.0.1:8000/docs
 
+처음 실행하면 Hugging Face에서 임베딩 모델(약 465MB)을 `.models`에 내려받습니다. 이후에는 다시 받지 않으며, 임베딩 계산은 모두 로컬에서 합니다.
+
 처음 실행하면 샘플 데이터가 든 `poc.db`가 만들어집니다. 샘플을 바꾸려면 `app.py`의 `DEMO_CHUNKS`를 수정하고 `poc.db`를 지운 뒤 다시 실행합니다.
+
+### Claude API 인증
+
+질문 기능에만 필요하며, 로그인과 검색은 인증 없이도 동작합니다. 서버를 실행하기 전에 둘 중 하나를 준비합니다.
+
+```
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+질문할 때마다 사용료가 발생하고, 질문과 골라낸 청크(최대 3건)가 Anthropic으로 전송됩니다. 사용 모델인 Claude Opus 5.6은 30일 데이터 보관이 필요합니다.
 
 ### 환경변수
 
 | 이름 | 설명 |
 |---|---|
 | `JWT_SECRET` | JWT 서명 키(32바이트 이상 권장). 없으면 시작할 때 임의로 생성하므로 재시작하면 다시 로그인해야 합니다. |
+| `ANTHROPIC_API_KEY` | Claude API 키. `ant auth login`을 쓰면 필요 없습니다. |
 
 ## API
 
@@ -41,6 +54,7 @@ python -m venv .venv
 |---|---|
 | `POST /login` | JSON `username`, `password`를 받아 60분짜리 토큰(`access_token`)과 등급(`level`)을 반환 |
 | `GET /chunks?q=검색어` | `Authorization: Bearer <토큰>` 필요. 허용된 청크만 반환하며, 검색어가 비면 허용된 전체 청크를 반환 |
+| `POST /ask` | 같은 토큰 필요. JSON `question`을 받아 답변(`answer`)과 인용한 청크(`sources`)를 반환 |
 
 공백으로 나눈 단어를 모두 포함하는 청크만 검색됩니다.
 
@@ -65,7 +79,31 @@ sequenceDiagram
 
 - **청크 단위 권한:** 한 문서 안에서도 청크마다 필요한 최소 등급(`min_level`)이 다릅니다.
 - **SQL에서 필터링:** 권한 밖 청크는 내용도 건수도 응답에 나오지 않습니다.
+- **LLM에도 같은 필터 적용:** 권한 밖 청크는 프롬프트에 넣지 않으므로, 질문을 어떻게 바꿔도 모델이 그 내용을 말할 수 없습니다.
 - **등급 변경 즉시 반영:** 등급을 토큰에 넣지 않고 요청마다 DB에서 읽으므로, 강등이나 계정 삭제가 이미 발급된 토큰에도 적용됩니다.
+
+### 질문 처리 (`POST /ask`)
+
+```mermaid
+sequenceDiagram
+    actor U as 유저
+    participant A as FastAPI
+    participant E as 로컬 임베딩 모델
+    participant D as SQLite
+    participant C as Claude API
+
+    Note over A,D: 서버 시작 시 벡터가 없는 청크를 임베딩해 저장
+    U->>A: 질문 (Bearer JWT)
+    A->>A: 토큰 검증, 현재 등급 조회
+    A->>D: min_level <= 등급인 청크와 벡터 조회
+    A->>E: 질문 임베딩
+    A->>A: 허용된 청크 중 유사도 상위 3개 선택
+    A->>C: 질문 + 고른 청크
+    C-->>A: 답변 + 근거 번호
+    A-->>U: 답변 + 근거 청크
+```
+
+권한 필터를 먼저 걸고 그 안에서 상위 3개를 고릅니다. 순서가 반대면 권한 밖 청크가 상위를 차지해, 볼 수 있는 문서가 결과에서 빠질 수 있습니다.
 
 ## 테스트
 
@@ -75,7 +113,7 @@ sequenceDiagram
 
 ## 한계
 
-데모 계정과 비밀번호가 공개되어 있으므로 이대로 외부에 배포하면 안 됩니다. 회원가입, 관리자 화면, refresh token, 로그인 시도 제한, 파일 업로드, 벡터 검색은 포함하지 않습니다. 검색은 부분 일치 전체 스캔이라 청크가 많아지면 인덱스가 필요합니다.
+데모 계정과 비밀번호가 공개되어 있으므로 이대로 외부에 배포하면 안 됩니다. 회원가입, 관리자 화면, refresh token, 로그인 시도 제한, 파일 업로드는 포함하지 않습니다. 키워드 검색과 벡터 비교 모두 전체 스캔이라 청크가 많아지면 인덱스가 필요합니다. 대화 기록은 이어지지 않습니다.
 
 ## 라이선스
 
