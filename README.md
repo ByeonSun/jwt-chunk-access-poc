@@ -69,7 +69,7 @@ API 키는 프로젝트 폴더의 `.env` 파일에 `ANTHROPIC_API_KEY=키` 형�
 ### 전체 구성
 
 ```mermaid
-flowchart LR
+flowchart TB
     B["브라우저<br/>index.html"]
     ENV[".env<br/>ANTHROPIC_API_KEY"]
 
