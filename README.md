@@ -39,6 +39,12 @@ python -m venv .venv
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
 
+API 키는 프로젝트 폴더의 `.env` 파일에 `ANTHROPIC_API_KEY=키` 형식으로 넣고, 서버를 `--env-file .env` 옵션으로 실행해도 됩니다. `.env`는 git에서 제외되어 있습니다.
+
+```powershell
+.venv\Scripts\python -m uvicorn app:app --env-file .env
+```
+
 질문할 때마다 사용료가 발생하고, 질문과 골라낸 청크(최대 3건)가 Anthropic으로 전송됩니다. 사용 모델인 Claude Opus 5.6은 30일 데이터 보관이 필요합니다.
 
 ### 환경변수
